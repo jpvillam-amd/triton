@@ -55,9 +55,16 @@ def _routing_compute_indx(pid_m, GatherIndx, ScatterIndx, GateScal, ExptScal, Ex
 
     tl.static_assert(N_EXPTS_ACT * BLOCK_M <= 32768)
 
-    local_offs = tl.arange(0, N_EXPTS_ACT * BLOCK_M)
+
+    # NOTE: tl.arange/tl.sort/tl.associative_scan require a power-of-2 length.
+    # N_EXPTS_ACT (topk) need not be a power of 2 (e.g. DeepSeek-V4 uses 6), so
+    # pad the local index space up to the next power of 2 and mask the padding.
+    N_LOCAL: tl.constexpr = N_EXPTS_ACT * BLOCK_M
+    N_LOCAL_PADDED: tl.constexpr = triton.next_power_of_2(N_LOCAL)
+    local_offs = tl.arange(0, N_LOCAL_PADDED)
+    in_range = local_offs < N_LOCAL
     offs = pid_m * BLOCK_M * N_EXPTS_ACT + local_offs
-    expert = tl.load(ExptIndx + offs, mask=(offs < n_gates), other=-1).to(tl.uint32)
+    expert = tl.load(ExptIndx + offs, mask=(offs < n_gates) & in_range, other=-1).to(tl.uint32)
 
     # stable-sort by expert ID:
     kv_pairs = ((expert << 16) | local_offs).to(tl.uint32)
